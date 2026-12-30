@@ -1,0 +1,2 @@
+whisper-s2t-reborn==1.8.0
+torch>=2.8,<2.16

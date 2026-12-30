@@ -1,4 +1,4 @@
-"""Optional local CTranslate2 batch transcriber for FreeScribe projects."""
+"""Optional local WhisperS2T or faster-whisper transcriber for FreeScribe projects."""
 
 import argparse
 import json
@@ -44,13 +44,13 @@ def export_text(segments: list[dict], format_name: str) -> str:
     return "\n\n".join(f"{index}\n{cue}" for index, cue in enumerate(cues, 1))
 
 
-def project_payload(path: Path, segments: list[dict], model_name: str, language: str) -> dict:
+def project_payload(path: Path, segments: list[dict], model_name: str, language: str, task: str = "transcribe") -> dict:
     now = datetime.now(timezone.utc).isoformat()
     return {
         "exportVersion": 1,
         "exportedAt": now,
         "project": {
-            "name": path.stem[:120] or "Untitled transcript",
+            "name": (path.stem + (" (English speech translation)" if task == "translate" else ""))[:120] or "Untitled transcript",
             "segments": segments,
             "translation": None,
             "translationLanguageId": None,
@@ -62,9 +62,37 @@ def project_payload(path: Path, segments: list[dict], model_name: str, language:
     }
 
 
-def run_batch(paths, output_dir, model_factory, model_name="base", device="cpu", compute_type="int8", language=None):
+def scan_inputs(paths, recursive=False):
+    """Expand folders in stable order without processing the same file twice."""
+    found = []
+    seen = set()
+    for raw_path in paths:
+        path = Path(raw_path)
+        if not path.is_dir():
+            # Keep explicit bad paths so run_batch reports each failure and exits nonzero.
+            resolved = path.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                found.append(path)
+            continue
+        candidates = sorted(path.rglob("*") if recursive else path.iterdir())
+        for candidate in candidates:
+            if not candidate.is_file() or candidate.suffix.lower() not in SUPPORTED_EXTENSIONS:
+                continue
+            resolved = candidate.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                found.append(candidate)
+    return found
+
+
+def run_batch(paths, output_dir, model_factory, model_name="base", device="cpu", compute_type="int8", language=None, engine="faster-whisper", batch_size=16, task="transcribe"):
     if model_name.endswith(".en") and language not in (None, "en"):
         raise ValueError("English-only models require --language en or automatic English detection.")
+    if model_name.endswith(".en") and task == "translate":
+        raise ValueError("English-only models cannot translate speech to English.")
+    if engine == "whisper-s2t" and not language:
+        raise ValueError("WhisperS2T requires an explicit spoken language.")
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     failures = []
@@ -82,19 +110,30 @@ def run_batch(paths, output_dir, model_factory, model_name="base", device="cpu",
                 raise FileExistsError("An output file already exists; choose another output directory.")
             if model is None:
                 model = model_factory(model_name, device=device, compute_type=compute_type)
-            result, info = model.transcribe(str(path), language=language, task="transcribe")
+            if engine == "whisper-s2t":
+                batches = model.transcribe_with_vad(
+                    [str(path)], lang_codes=[language], tasks=[task], initial_prompts=[None], batch_size=batch_size,
+                )
+                result = batches[0] if batches else []
+                detected_language = language
+            else:
+                result, info = model.transcribe(str(path), language=language, task=task)
+                detected_language = language or getattr(info, "language", None)
             segments = []
             for part in result:
-                text = str(part.text).strip()
-                start, end = float(part.start), float(part.end)
+                text = str(part.get("text", "") if isinstance(part, dict) else part.text).strip()
+                start = float(part.get("start_time", 0) if isinstance(part, dict) else part.start)
+                end = float(part.get("end_time", start) if isinstance(part, dict) else part.end)
                 if not text or not all(math.isfinite(value) for value in (start, end)) or start < 0 or end < start:
                     continue
                 segments.append({"index": len(segments), "text": text, "start": start, "end": end})
-            detected_language = language or getattr(info, "language", None)
+            if not segments:
+                raise ValueError("No speech found; no output written.")
             if detected_language not in LANGUAGE_IDS:
                 raise ValueError(f"Detected language {detected_language!r} cannot be imported by FreeScribe; choose --language explicitly.")
+            output_language = "en" if task == "translate" else detected_language
             contents = {
-                "freescribe.json": json.dumps(project_payload(path, segments, model_name, detected_language), ensure_ascii=False, indent=2),
+                "freescribe.json": json.dumps(project_payload(path, segments, model_name, output_language, task), ensure_ascii=False, indent=2),
                 **{extension: export_text(segments, extension) for extension in ("txt", "srt", "vtt")},
             }
             written = []
@@ -117,18 +156,44 @@ def run_batch(paths, output_dir, model_factory, model_name="base", device="cpu",
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Transcribe audio locally with CTranslate2 and import results into FreeScribe.")
-    parser.add_argument("files", nargs="+", type=Path, help="Audio files to process in order")
+    parser.add_argument("files", nargs="+", type=Path, help="Audio files or folders to process in order")
     parser.add_argument("--output-dir", type=Path, required=True, help="Directory for transcripts and FreeScribe project files")
+    parser.add_argument("--engine", choices=("faster-whisper", "whisper-s2t"), default="faster-whisper")
+    parser.add_argument("--recursive", action="store_true", help="Search input folders recursively")
     parser.add_argument("--model", choices=MODEL_IDS, default="base")
     parser.add_argument("--language", choices=sorted(LANGUAGE_IDS), help="Spoken language; omit to auto-detect each file")
+    parser.add_argument("--task", choices=("transcribe", "translate"), default="transcribe", help="Translate speech to English or transcribe in its original language")
+    parser.add_argument("--batch-size", type=int, default=16, help="WhisperS2T audio chunk batch size (1-200)")
     parser.add_argument("--device", choices=("cpu", "cuda", "auto"), default="cpu")
-    parser.add_argument("--compute-type", choices=("int8", "float16", "float32", "auto"), default="int8")
+    parser.add_argument("--compute-type", choices=("int8", "float16", "float32", "bfloat16", "auto"), help="Defaults to int8 for faster-whisper or float32 for WhisperS2T on CPU")
     args = parser.parse_args(argv)
+    if not 1 <= args.batch_size <= 200:
+        parser.error("--batch-size must be between 1 and 200")
+    if args.model.endswith(".en") and args.task == "translate":
+        parser.error("English-only models cannot run the translate task")
+    if args.engine == "whisper-s2t" and not args.language:
+        parser.error("--language is required with --engine whisper-s2t")
+    if args.engine == "whisper-s2t" and args.device == "auto":
+        parser.error("Choose --device cpu or cuda with --engine whisper-s2t")
+    compute_type = args.compute_type or ("float32" if args.engine == "whisper-s2t" and args.device == "cpu" else "float16" if args.device == "cuda" else "int8")
+    if args.engine == "whisper-s2t" and args.device == "cpu" and compute_type != "float32":
+        parser.error("WhisperS2T on CPU requires --compute-type float32")
+    inputs = scan_inputs(args.files, args.recursive)
+    if not inputs:
+        parser.error("No supported audio files found")
     try:
-        from faster_whisper import WhisperModel
+        if args.engine == "whisper-s2t":
+            import whisper_s2t
+
+            def model_factory(name, device, compute_type):
+                return whisper_s2t.load_model(model_identifier=name, device=device, compute_type=compute_type)
+        else:
+            from faster_whisper import WhisperModel
+            model_factory = WhisperModel
     except ImportError:
-        parser.exit(2, "Install the optional local engine first: pip install -r local_engine/requirements.txt\n")
-    _, failures = run_batch(args.files, args.output_dir, WhisperModel, args.model, args.device, args.compute_type, args.language)
+        requirement = "requirements-whisper-s2t.txt" if args.engine == "whisper-s2t" else "requirements.txt"
+        parser.exit(2, f"Install the selected local engine first: pip install -r local_engine/{requirement}\n")
+    _, failures = run_batch(inputs, args.output_dir, model_factory, args.model, args.device, compute_type, args.language, args.engine, args.batch_size, args.task)
     return 1 if failures else 0
 
 
