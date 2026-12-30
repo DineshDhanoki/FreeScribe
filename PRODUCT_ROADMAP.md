@@ -33,4 +33,10 @@
 - Speaker diarization.
 - Streaming transcription.
 - Better long-audio handling.
+- [x] Sequential browser batch queue with per-file errors and ZIP export.
+- [x] Optional local CTranslate2 command-line engine with project import.
+- [x] Direct WhisperS2T-reborn adapter with VAD, folder scanning, language/task selection, and audio chunk batch size.
+- [x] Opt-in loopback WhisperS2T service connected to the single-file and batch screens, with an origin allowlist and one-time token.
+- [ ] Evaluate a packaged desktop wrapper to reduce Python setup while preserving the privacy model.
+- [ ] Benchmark and usability test both engines on representative devices and recordings.
 - Optional server-side acceleration with an explicit privacy mode.

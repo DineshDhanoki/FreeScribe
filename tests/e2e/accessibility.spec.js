@@ -66,7 +66,7 @@ test('keyboard can edit, verify stale translation is cleared, save, and reopen a
   await expect(page.getByText('Project saved locally.')).toBeVisible()
   await expect(page.getByText('Project saved locally.')).toHaveAttribute('role', 'status')
   await page.getByText('Projects', { exact: true }).click()
-  await expect(page.getByText('Edited with keyboard')).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Edited with keyboard / })).toBeVisible()
 })
 
 test('quick recording stop and processing stay announced through the full project journey', async ({ page }) => {

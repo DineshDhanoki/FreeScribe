@@ -10,6 +10,8 @@ Audio input -> validation and decoding -> Whisper worker
            -> copy/download/export
 ```
 
+The browser batch queue applies the same audio validation and worker protocol to each selected file in sequence. It keeps one worker alive for the batch to reuse the loaded model and exports completed transcripts in a ZIP. Failures are isolated per file. Selected files and results stay in tab memory until the batch is cleared or the tab closes; opening a result hands its audio file and segments to the existing editor. The optional `local_engine/transcribe.py` CLI can run WhisperS2T-reborn directly or use faster-whisper and writes FreeScribe project backups. The opt-in `local_engine/server.py` listens only on loopback, restricts browser origins, requires a one-time token, and runs WhisperS2T for the app's local engine option. Both paths use `transcribe_with_vad`, explicit language and task choices, and configurable audio chunk batch size.
+
 Audio preprocessing explicitly mixes channels to mono and resamples to 16 kHz before inference. This avoids relying on a browser honoring an `AudioContext` sample-rate hint.
 
 The normalized PCM buffer is transferred to the Whisper worker using a transferable `ArrayBuffer`, avoiding an additional structured-clone copy for large recordings.

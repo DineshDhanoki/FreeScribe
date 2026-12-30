@@ -1,8 +1,9 @@
 import PropTypes from 'prop-types'
 
 export default function Transcribing(props) {
-    const { status, phase, downloading, progress, model, onCancel } = props
-    const phaseLabel = status === 'decoding'
+    const { status, phase, downloading, progress, model, localService, onCancel } = props
+    const phaseLabel = localService ? 'WhisperS2T is transcribing on this computer'
+        : status === 'decoding'
         ? 'Preparing your audio locally'
         : downloading
             ? 'Downloading the local AI model'
@@ -10,7 +11,8 @@ export default function Transcribing(props) {
                 ? 'Detecting the spoken language locally'
             : 'Transcribing your audio locally'
 
-    const phaseHelp = status === 'decoding'
+    const phaseHelp = localService ? 'The local service is processing your audio. Cancelling stops the browser request; processing already started by the service may continue.'
+        : status === 'decoding'
         ? 'Your audio is being prepared in this browser.'
         : downloading
             ? `The first run can take longer. ${model?.label || 'The selected model'} will be cached for faster future runs.`
@@ -50,5 +52,6 @@ Transcribing.propTypes = {
     phase: PropTypes.string,
     progress: PropTypes.number,
     model: PropTypes.shape({ label: PropTypes.string, approximateSize: PropTypes.string }),
+    localService: PropTypes.bool,
     onCancel: PropTypes.func.isRequired,
 }

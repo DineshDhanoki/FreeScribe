@@ -1,11 +1,20 @@
-import { useRef, useEffect } from 'react'
+import { useRef, useEffect, useState } from 'react'
 import PropTypes from 'prop-types'
 import { getSpeechModel, SPEECH_MODELS, TRANSCRIPTION_LANGUAGES } from '../services/models/modelConfig'
+import { checkLocalEngine } from '../services/transcription/localEngine'
 
 export default function FileDisplay(props) {
-    const { handleAudioReset, file, audioStream, handleFormSubmission, modelId, setModelId, languageId, setLanguageId } = props
+    const { handleAudioReset, file, audioStream, handleFormSubmission, modelId, setModelId, languageId, setLanguageId, engine, setEngine, localToken, setLocalToken, localTask, setLocalTask } = props
     const audioRef = useRef()
     const selectedModel = getSpeechModel(modelId)
+    const [connection, setConnection] = useState('')
+
+    async function checkConnection() {
+        try {
+            const status = await checkLocalEngine(localToken)
+            setConnection(`Connected to local WhisperS2T (${status.model}, ${status.device}).`)
+        } catch (error) { setConnection(error.message) }
+    }
 
     function handleModelChange(event) {
         const nextModelId = event.target.value
@@ -46,6 +55,31 @@ export default function FileDisplay(props) {
             </div>
             <div className='form-grid'>
             <label className='text-left'>
+                <span className='field-label'>Transcription engine</span>
+                <select aria-label='Transcription engine' value={engine} onChange={(event) => {
+                    setEngine(event.target.value)
+                    if (event.target.value === 'local' && languageId === 'auto') setLanguageId('en')
+                }} className='form-control'>
+                    <option value='browser'>Browser Whisper</option>
+                    <option value='local'>WhisperS2T local service</option>
+                </select>
+            </label>
+            {engine === 'local' ? <div className='text-left'>
+                <label className='field-label' htmlFor='local-token'>Connection token</label>
+                <input id='local-token' type='password' autoComplete='off' value={localToken} onChange={(event) => { setLocalToken(event.target.value); setConnection('') }} className='form-control' />
+                <p className='field-help'>Start <code>python local_engine/server.py</code> in the project folder, then paste the token printed in that terminal.</p>
+                <button type='button' className='btn-secondary mt-2' onClick={checkConnection}>Check local connection</button>
+                {connection && <p role='status' className='field-help'>{connection}</p>}
+            </div> : null}
+            {engine === 'local' ? <label className='text-left'>
+                <span className='field-label'>Speech task</span>
+                <select aria-label='Speech task' value={localTask} onChange={(event) => setLocalTask(event.target.value)} className='form-control'>
+                    <option value='transcribe'>Transcribe in spoken language</option>
+                    <option value='translate'>Translate speech to English</option>
+                </select>
+            </label> : null}
+            {engine === 'browser' ?
+            <label className='text-left'>
                 <span className='field-label'>Transcription model</span>
                 <select aria-label='Transcription model' value={modelId} onChange={handleModelChange} className='form-control'>
                     {SPEECH_MODELS.map((model) => (
@@ -53,15 +87,15 @@ export default function FileDisplay(props) {
                     ))}
                 </select>
                 <span className='field-help'>{selectedModel.description}</span>
-            </label>
+            </label> : null}
             <label className='text-left'>
                 <span className='field-label'>Spoken language</span>
                 <select aria-label='Spoken language' value={languageId} onChange={(event) => setLanguageId(event.target.value)} className='form-control'>
                     {TRANSCRIPTION_LANGUAGES.map((language) => (
-                        <option key={language.id} value={language.id} disabled={!selectedModel.supportsMultilingual && language.id !== 'en'}>{language.label}{!selectedModel.supportsMultilingual && language.id !== 'en' ? ' — choose a multilingual model' : ''}</option>
+                        <option key={language.id} value={language.id} disabled={engine === 'local' ? language.id === 'auto' : !selectedModel.supportsMultilingual && language.id !== 'en'}>{language.label}{engine === 'browser' && !selectedModel.supportsMultilingual && language.id !== 'en' ? ' — choose a multilingual model' : ''}</option>
                     ))}
                 </select>
-                <span className='field-help'>Auto-detect identifies the spoken language locally before transcription begins.</span>
+                <span className='field-help'>{engine === 'local' ? 'WhisperS2T needs an explicit spoken language. Audio goes only to the service on this computer.' : 'Auto-detect identifies the spoken language locally before transcription begins.'}</span>
             </label>
             </div>
             <div className='workspace-actions'>
@@ -85,4 +119,10 @@ FileDisplay.propTypes = {
     setModelId: PropTypes.func.isRequired,
     languageId: PropTypes.string.isRequired,
     setLanguageId: PropTypes.func.isRequired,
+    engine: PropTypes.string.isRequired,
+    setEngine: PropTypes.func.isRequired,
+    localToken: PropTypes.string.isRequired,
+    setLocalToken: PropTypes.func.isRequired,
+    localTask: PropTypes.string.isRequired,
+    setLocalTask: PropTypes.func.isRequired,
 }
