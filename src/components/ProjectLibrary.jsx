@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react'
 import PropTypes from 'prop-types'
-import { clearProjects, deleteProject, listProjects, saveProject } from '../services/storage/projectStore'
+import { clearProjects, deleteProject, listProjects, saveProject, storageErrorMessage } from '../services/storage/projectStore'
 import { clearModelCaches } from '../services/models/modelCache'
-import { parseProjectTransfer, serializeProject } from '../services/storage/projectTransfer'
+import { downloadProjectBackup, parseProjectTransfer } from '../services/storage/projectTransfer'
 
 export default function ProjectLibrary({ onSelectProject }) {
     const [projects, setProjects] = useState([])
@@ -14,16 +14,17 @@ export default function ProjectLibrary({ onSelectProject }) {
     const [cacheMessage, setCacheMessage] = useState(null)
     const [transferMessage, setTransferMessage] = useState(null)
     const importInput = useRef(null)
+    const readableProjects = projects.filter((project) => !project.unreadable)
+    const hasUnreadable = readableProjects.length !== projects.length
 
-    async function handleToggle(event) {
-        if (!event.currentTarget.open) return
+    async function refreshProjects() {
         try {
             setLoading(true)
             setError(null)
             setProjects(await listProjects())
         } catch (loadError) {
-            console.error(loadError)
-            setError('Local projects are unavailable in this browser.')
+            setProjects([])
+            setError(storageErrorMessage(loadError))
         } finally {
             setLoading(false)
         }
@@ -87,14 +88,7 @@ export default function ProjectLibrary({ onSelectProject }) {
 
     function handleExportProject(event, project) {
         event.stopPropagation()
-        const file = new Blob([serializeProject(project)], { type: 'application/json' })
-        const element = document.createElement('a')
-        element.href = URL.createObjectURL(file)
-        element.download = 'freescribe-project.json'
-        document.body.appendChild(element)
-        element.click()
-        URL.revokeObjectURL(element.href)
-        element.remove()
+        downloadProjectBackup(project)
         setTransferMessage('Project backup exported. Audio is not included.')
     }
 
@@ -102,19 +96,26 @@ export default function ProjectLibrary({ onSelectProject }) {
         const file = event.target.files?.[0]
         event.target.value = ''
         if (!file) return
+        let project
+        setTransferMessage(null)
         try {
-            const project = parseProjectTransfer(await file.text())
-            await saveProject(project)
-            setProjects(await listProjects())
-            setTransferMessage('Project backup imported as a new local project.')
+            project = parseProjectTransfer(await file.text())
         } catch (importError) {
-            console.error(importError)
-            setTransferMessage(importError.message || 'Could not import project backup.')
+            setTransferMessage(importError.message || 'Could not read project backup.')
+            return
         }
+        try {
+            await saveProject(project)
+        } catch (storageError) {
+            setTransferMessage(`Backup not imported. ${storageErrorMessage(storageError)}`)
+            return
+        }
+        setTransferMessage('Project backup imported as a new local project.')
+        await refreshProjects()
     }
 
     return (
-        <details onToggle={handleToggle} className='relative'>
+        <details onToggle={(event) => { if (event.currentTarget.open) refreshProjects() }} className='relative'>
             <summary aria-label='Open saved projects' className='btn-secondary cursor-pointer list-none'><i className='fa-regular fa-folder-open' aria-hidden='true'></i>Projects</summary>
             <div className='project-menu'>
                 <input ref={importInput} type='file' accept='application/json,.json' onChange={handleImportProject} className='hidden' />
@@ -127,10 +128,11 @@ export default function ProjectLibrary({ onSelectProject }) {
                 {loading && <p role='status' className='p-2 text-xs text-slate-500'>Loading projects…</p>}
                 {error && <p role='alert' className='p-2 text-xs text-rose-500'>{error}</p>}
                 {!loading && !error && projects.length === 0 && <p className='p-2 text-xs text-slate-500'>No saved projects yet.</p>}
-                {!loading && !error && projects.length > 0 && <button aria-label='Delete all saved projects' disabled={deletingAll || Boolean(deletingId)} onClick={handleDeleteAll} className='project-menu-action text-rose-500 hover:bg-rose-50 disabled:opacity-50'>
+                {!loading && hasUnreadable && <p role='alert' className='p-2 text-xs text-rose-500'>Some projects could not be read. They were left untouched. Try a newer version or import a backup.</p>}
+                {!loading && !error && !hasUnreadable && projects.length > 0 && <button aria-label='Delete all saved projects' disabled={deletingAll || Boolean(deletingId)} onClick={handleDeleteAll} className='project-menu-action text-rose-500 hover:bg-rose-50 disabled:opacity-50'>
                     {deletingAll ? 'Deleting all…' : 'Delete all saved projects'}
                 </button>}
-                {!loading && projects.map((project) => (
+                {!loading && readableProjects.map((project) => (
                     <div key={project.id} className='project-row'>
                         <button onClick={(event) => handleSelect(event, project)} className='min-w-0 flex-1 truncate p-2 text-left text-sm'>
                             {project.name || 'Untitled transcript'}
