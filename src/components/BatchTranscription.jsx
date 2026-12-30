@@ -6,6 +6,7 @@ import { serializeTranscript } from '../services/transcription/transcript'
 import { batchExportName, createBatchArchive } from '../services/transcription/batchExport'
 import { isTranscriptionWorkerMessage, WorkerMessageType } from '../services/workers/protocol'
 import { createWorkerClient } from '../services/workers/workerClient'
+import { checkLocalEngine, transcribeLocally } from '../services/transcription/localEngine'
 
 const MAX_BATCH_FILES = 20
 const EXPORT_FORMATS = ['txt', 'srt', 'vtt', 'json']
@@ -21,22 +22,25 @@ function downloadBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }
 
-export default function BatchTranscription({ active, onOpenResult, initialModelId, initialLanguageId }) {
+export default function BatchTranscription({ active, onOpenResult, initialModelId, initialLanguageId, engine, setEngine, localToken, setLocalToken, localTask, setLocalTask }) {
   const [items, setItems] = useState([])
   const [running, setRunning] = useState(false)
   const [error, setError] = useState('')
   const [format, setFormat] = useState('txt')
   const [modelId, setModelId] = useState(initialModelId)
   const [languageId, setLanguageId] = useState(initialLanguageId)
+  const [connection, setConnection] = useState('')
   const generation = useRef(0)
   const nextId = useRef(0)
   const activeReject = useRef(null)
   const activeWorker = useRef(null)
+  const activeAbort = useRef(null)
 
   useEffect(() => () => {
     generation.current += 1
     activeReject.current?.(new Error('Batch stopped.'))
     activeWorker.current?.terminate()
+    activeAbort.current?.abort()
   }, [])
 
   const stopBatch = useCallback(() => {
@@ -45,11 +49,13 @@ export default function BatchTranscription({ active, onOpenResult, initialModelI
     activeReject.current = null
     activeWorker.current?.terminate()
     activeWorker.current = null
+    activeAbort.current?.abort()
+    activeAbort.current = null
     setRunning(false)
   }, [])
 
   useEffect(() => {
-    if (!active && activeWorker.current) stopBatch()
+    if (!active && (activeWorker.current || activeAbort.current)) stopBatch()
   }, [active, stopBatch])
 
   function updateItem(id, changes) {
@@ -87,21 +93,33 @@ export default function BatchTranscription({ active, onOpenResult, initialModelI
     setRunning(true)
     setError('')
     let client
-    try {
-      const rawWorker = new Worker(new URL('../utils/whisper.worker.js', import.meta.url), { type: 'module' })
-      client = createWorkerClient(rawWorker)
-    } catch {
-      setError('The transcription worker could not start in this browser.')
-      setRunning(false)
-      return
+    if (engine === 'browser') {
+      try {
+        const rawWorker = new Worker(new URL('../utils/whisper.worker.js', import.meta.url), { type: 'module' })
+        client = createWorkerClient(rawWorker)
+      } catch {
+        setError('The transcription worker could not start in this browser.')
+        setRunning(false)
+        return
+      }
+      activeWorker.current = client
     }
-    activeWorker.current = client
 
     try {
       for (const item of selection) {
         if (run !== generation.current) break
         updateItem(item.id, { status: 'decoding', error: null, progress: null })
         try {
+          if (engine === 'local') {
+            const controller = new AbortController()
+            activeAbort.current = controller
+            updateItem(item.id, { status: 'transcribing' })
+            const result = await transcribeLocally(item.file, { token: localToken, language: languageId, task: localTask, signal: controller.signal })
+            activeAbort.current = null
+            if (run !== generation.current) break
+            updateItem(item.id, { status: 'done', segments: result.segments, modelId: result.modelId, languageId: result.languageId })
+            continue
+          }
           const audio = await decodeAudioFile(item.file)
           if (run !== generation.current) {
             updateItem(item.id, { status: 'cancelled' })
@@ -161,7 +179,8 @@ export default function BatchTranscription({ active, onOpenResult, initialModelI
         }
       }
     } finally {
-      client.terminate()
+      client?.terminate()
+      activeAbort.current = null
       if (activeWorker.current === client) activeWorker.current = null
       if (run === generation.current) setRunning(false)
     }
@@ -187,13 +206,43 @@ export default function BatchTranscription({ active, onOpenResult, initialModelI
       <section className='workspace-card' aria-labelledby='batch-heading'>
         <p className='eyebrow'><span className='eyebrow-dot'></span>Private batch transcription</p>
         <h1 id='batch-heading' className='workspace-title mt-3'>Transcribe multiple files</h1>
-        <p className='mt-3 text-sm leading-6 text-slate-500'>Process up to {MAX_BATCH_FILES} files one at a time on this device. Each file keeps the usual 30-minute and 200 MB limits. Results remain in this tab until you clear the batch or close it.</p>
+        <p className='mt-3 text-sm leading-6 text-slate-500'>Process up to {MAX_BATCH_FILES} files one at a time on this device. Files are limited to 200 MB; Browser Whisper also enforces a 30-minute limit. Results remain in this tab until you clear the batch or close it.</p>
         <label className='upload-zone mt-6' htmlFor='batch-audio-upload'>
           <span className='upload-icon' aria-hidden='true'><i className='fa-solid fa-layer-group'></i></span>
           <span className='upload-title'>Choose audio files</span>
           <input id='batch-audio-upload' aria-label='Choose audio files for batch transcription' type='file' accept='audio/*' multiple disabled={running} onChange={addFiles} className='sr-only' />
         </label>
         <div className='form-grid mt-6'>
+          <label className='text-left'>
+            <span className='field-label'>Transcription engine</span>
+            <select aria-label='Batch transcription engine' className='form-control' value={engine} disabled={running} onChange={(event) => {
+              setEngine(event.target.value)
+              if (event.target.value === 'local' && languageId === 'auto') setLanguageId('en')
+            }}>
+              <option value='browser'>Browser Whisper</option>
+              <option value='local'>WhisperS2T local service</option>
+            </select>
+          </label>
+          {engine === 'local' && <div className='text-left'>
+            <label className='field-label' htmlFor='batch-local-token'>Connection token</label>
+            <input id='batch-local-token' type='password' autoComplete='off' value={localToken} disabled={running} onChange={(event) => { setLocalToken(event.target.value); setConnection('') }} className='form-control' />
+            <p className='field-help'>Start <code>python local_engine/server.py</code> in the project folder, then paste the token printed in that terminal.</p>
+            <button type='button' className='btn-secondary mt-2' disabled={running} onClick={async () => {
+              try {
+                const status = await checkLocalEngine(localToken)
+                setConnection(`Connected to local WhisperS2T (${status.model}, ${status.device}).`)
+              } catch (connectionError) { setConnection(connectionError.message) }
+            }}>Check local connection</button>
+            {connection && <p role='status' className='field-help'>{connection}</p>}
+          </div>}
+          {engine === 'local' && <label className='text-left'>
+            <span className='field-label'>Speech task</span>
+            <select aria-label='Batch speech task' className='form-control' value={localTask} disabled={running} onChange={(event) => setLocalTask(event.target.value)}>
+              <option value='transcribe'>Transcribe in spoken language</option>
+              <option value='translate'>Translate speech to English</option>
+            </select>
+          </label>}
+          {engine === 'browser' &&
           <label className='text-left'>
             <span className='field-label'>Transcription model</span>
             <select aria-label='Batch transcription model' className='form-control' value={modelId} disabled={running} onChange={(event) => {
@@ -203,11 +252,11 @@ export default function BatchTranscription({ active, onOpenResult, initialModelI
             }}>
               {SPEECH_MODELS.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
             </select>
-          </label>
+          </label>}
           <label className='text-left'>
             <span className='field-label'>Spoken language</span>
             <select aria-label='Batch spoken language' className='form-control' value={languageId} disabled={running} onChange={(event) => setLanguageId(event.target.value)}>
-              {TRANSCRIPTION_LANGUAGES.map((language) => <option key={language.id} value={language.id} disabled={!selectedModel.supportsMultilingual && language.id !== 'en'}>{language.label}</option>)}
+              {TRANSCRIPTION_LANGUAGES.map((language) => <option key={language.id} value={language.id} disabled={engine === 'local' ? language.id === 'auto' : !selectedModel.supportsMultilingual && language.id !== 'en'}>{language.label}</option>)}
             </select>
           </label>
         </div>
@@ -251,4 +300,10 @@ BatchTranscription.propTypes = {
   onOpenResult: PropTypes.func.isRequired,
   initialModelId: PropTypes.string.isRequired,
   initialLanguageId: PropTypes.string.isRequired,
+  engine: PropTypes.string.isRequired,
+  setEngine: PropTypes.func.isRequired,
+  localToken: PropTypes.string.isRequired,
+  setLocalToken: PropTypes.func.isRequired,
+  localTask: PropTypes.string.isRequired,
+  setLocalTask: PropTypes.func.isRequired,
 }

@@ -38,11 +38,24 @@ This is a journey, not a finished promise. FreeScribe is currently an **alpha pr
 4. **Take it with you.** Copy text, export TXT, SRT, VTT, or JSON, and save a project in this browser for later.
 5. **Process a batch.** Choose up to 20 audio files, transcribe them one at a time, retry failures, edit a completed result, or download completed transcripts together as a ZIP.
 
-The app has no FreeScribe backend for audio processing. Model files download on first use, then transcription and translation run in your browser. Saved projects stay in that browser's local storage. Read the [privacy details](PRIVACY.md) before using sensitive audio: your browser, extensions, hosting provider, and any files you choose to export still matter.
+Browser Whisper downloads model files on first use, then transcription and translation run in your browser. The optional WhisperS2T service runs on the same computer and receives only audio you explicitly submit to it. Saved projects stay in that browser's local storage. Read the [privacy details](PRIVACY.md) before using sensitive audio: your browser, extensions, hosting provider, and any files you choose to export still matter.
 
 Batch results stay in the current tab until it closes or you clear the batch. Export or open each completed transcript in the editor if you want to keep it. Each file has the same 30-minute and 200 MB browser limit; one failed file does not stop the rest. The queue is sequential to limit memory use. An individual file can still be reviewed with its audio in the editor.
 
-### Optional local CTranslate2 engines
+### Use WhisperS2T inside FreeScribe
+
+FreeScribe now offers **Browser Whisper** and **WhisperS2T local service** on its single-file and batch screens. The local option calls WhisperS2T-reborn on your own computer through a loopback service. To use it while running FreeScribe with `npm run dev`:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate                 # Windows: .venv\Scripts\activate
+pip install -r local_engine/requirements-whisper-s2t.txt
+python local_engine/server.py --model base --device cpu
+```
+
+Leave that terminal open. In FreeScribe, choose **WhisperS2T local service**, paste the printed connection token, select the spoken language and task, and choose **Check local connection**. Then transcribe one file or a batch. The token stays in this browser tab's memory and is lost on refresh. The service listens only on `127.0.0.1:8765`, accepts only its configured FreeScribe origin, and does not upload audio to a FreeScribe server. Its first model download needs internet. If you serve FreeScribe from a different origin, pass its exact address, for example `--origin http://127.0.0.1:4174`; a hosted site must use an HTTPS origin. Only allow a site you trust, since you will explicitly send selected audio to the local service. Cancelling stops the browser request, but transcription already running in Python may finish before the next file starts.
+
+### Optional command-line transcription
 
 For a local Python workflow similar to WhisperS2T-transcriber, install the MIT-licensed [WhisperS2T-reborn](https://github.com/BBC-Esq/WhisperS2T-reborn) engine in a separate virtual environment. This uses its VAD-based processing directly; it does not copy the desktop application's source code.
 
@@ -55,7 +68,7 @@ python local_engine/transcribe.py --engine whisper-s2t --model base --device cpu
 
 The command accepts files or folders, processes files one at a time using WhisperS2T's VAD and audio chunk batching, and writes TXT, SRT, VTT, and `.freescribe.json` project files. Open **Projects → Import project backup** in FreeScribe and select a `.freescribe.json` file to edit that result or translate its text with NLLB. Audio is not embedded in the project file. Use `--task translate` to ask WhisperS2T to translate speech directly into English; the exported project then contains the English text. The WhisperS2T engine requires an explicit `--language`, and its CPU mode requires `float32` precision. The currently supported Tiny and Base variants map cleanly to FreeScribe's project format. The requirements pin PyTorch below 2.16 because that release removed `torch.jit.load`, which WhisperS2T-reborn 1.8.0 still uses for VAD.
 
-For a lighter alternative using [faster-whisper](https://github.com/SYSTRAN/faster-whisper), install `local_engine/requirements.txt` and omit `--engine whisper-s2t`; this preserves the earlier CLI behavior and can auto-detect the spoken language. Both engines are optional local commands, not browser backends. Model download needs internet on first use; audio processing stays on your computer. CUDA requires a compatible NVIDIA setup. Neither engine has been benchmarked here against the browser implementation. See the [WhisperS2T adaptation assessment](docs/WHISPERS2T_ADAPTATION.md) for exact feature coverage and remaining gaps.
+For a lighter command-line alternative using [faster-whisper](https://github.com/SYSTRAN/faster-whisper), install `local_engine/requirements.txt` and omit `--engine whisper-s2t`; this preserves the earlier CLI behavior and can auto-detect the spoken language. CUDA requires a compatible NVIDIA setup. Neither engine has been benchmarked here against the browser implementation. See the [WhisperS2T adaptation assessment](docs/WHISPERS2T_ADAPTATION.md) for exact feature coverage and remaining gaps.
 
 ## Try FreeScribe
 

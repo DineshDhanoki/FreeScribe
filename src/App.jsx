@@ -5,6 +5,7 @@ import FileDisplay from './components/FileDisplay'
 import Information from './components/Information'
 import Transcribing from './components/Transcribing'
 import BatchTranscription from './components/BatchTranscription'
+import { transcribeLocally } from './services/transcription/localEngine'
 import { MessageTypes } from './utils/presets'
 import { decodeAudioFile } from './services/audio/audio'
 import { createTranscriptionMetrics, getDeviceCapabilities, getMemorySnapshot, updateModelCacheState } from './services/evaluation/performance'
@@ -40,6 +41,9 @@ function App() {
   const [batchVisible, setBatchVisible] = useState(false)
   const [modelId, setModelId] = useState(DEFAULT_SPEECH_MODEL)
   const [languageId, setLanguageId] = useState(DEFAULT_TRANSCRIPTION_LANGUAGE)
+  const [engine, setEngine] = useState('browser')
+  const [localToken, setLocalToken] = useState('')
+  const [localTask, setLocalTask] = useState('transcribe')
   const [transcription, dispatchTranscription] = useReducer(
     transcriptionReducer,
     undefined,
@@ -53,6 +57,7 @@ function App() {
   const createWorkerRef = useRef(null)
   const runMetrics = useRef(null)
   const submissionGeneration = useRef(0)
+  const localAbort = useRef(null)
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -71,6 +76,8 @@ function App() {
 
   function handleAudioReset() {
     setBatchVisible(false)
+    localAbort.current?.abort()
+    localAbort.current = null
     submissionGeneration.current += 1
     runMetrics.current = null
     stopWorker()
@@ -82,6 +89,8 @@ function App() {
   }
 
   function handleCancel() {
+    localAbort.current?.abort()
+    localAbort.current = null
     submissionGeneration.current += 1
     runMetrics.current = null
     worker.current?.send({ type: WorkerMessageType.CANCEL })
@@ -91,6 +100,8 @@ function App() {
 
   function handleSelectProject(project) {
     setBatchVisible(false)
+    localAbort.current?.abort()
+    localAbort.current = null
     submissionGeneration.current += 1
     runMetrics.current = null
     stopWorker()
@@ -109,6 +120,8 @@ function App() {
   }
 
   function handleOpenBatch() {
+    localAbort.current?.abort()
+    localAbort.current = null
     submissionGeneration.current += 1
     runMetrics.current = null
     stopWorker()
@@ -220,6 +233,18 @@ function App() {
     dispatchTranscription({ type: TranscriptionAction.START })
 
     try {
+      if (engine === 'local') {
+        const controller = new AbortController()
+        localAbort.current = controller
+        dispatchTranscription({ type: TranscriptionAction.MODEL_READY })
+        const result = await transcribeLocally(file || audioStream, { token: localToken, language: languageId, task: localTask, signal: controller.signal })
+        if (generation !== submissionGeneration.current) return
+        setLanguageId(result.languageId)
+        setModelId(result.modelId)
+        dispatchTranscription({ type: TranscriptionAction.RESULT, output: result.segments })
+        dispatchTranscription({ type: TranscriptionAction.COMPLETE })
+        return
+      }
       const audio = await decodeAudioFile(file ? file : audioStream)
       if (generation !== submissionGeneration.current) return
       const transcriptionWorker = worker.current || createWorkerRef.current?.()
@@ -242,6 +267,8 @@ function App() {
     } catch (submissionError) {
       if (generation !== submissionGeneration.current) return
       dispatchTranscription({ type: TranscriptionAction.ERROR, message: submissionError.message })
+    } finally {
+      if (generation === submissionGeneration.current) localAbort.current = null
     }
   }
 
@@ -257,7 +284,7 @@ function App() {
           theme={theme}
           onToggleTheme={() => setTheme((currentTheme) => currentTheme === 'dark' ? 'light' : 'dark')}
         />
-        {batchInitialized && <div hidden={!batchVisible}><BatchTranscription active={batchVisible} onOpenResult={handleOpenBatchResult} initialModelId={modelId} initialLanguageId={languageId} /></div>}
+        {batchInitialized && <div hidden={!batchVisible}><BatchTranscription active={batchVisible} onOpenResult={handleOpenBatchResult} initialModelId={modelId} initialLanguageId={languageId} engine={engine} setEngine={setEngine} localToken={localToken} setLocalToken={setLocalToken} localTask={localTask} setLocalTask={setLocalTask} /></div>}
         {batchVisible ? null : transcription.status === TranscriptionStatus.ERROR ? (
           <main className='workspace-wrap'>
             <div className='error-card' role='alert'>
@@ -273,9 +300,9 @@ function App() {
         ) : transcription.output ? (
           <Information output={transcription.output} finished={transcription.status === TranscriptionStatus.SUCCESS} metrics={transcription.metrics} initialTranslation={transcription.translation} initialTranslationLanguage={transcription.translationLanguageId} sourceLanguage={getTranscriptionLanguage(languageId === 'auto' ? 'en' : languageId)} languageConfidence={transcription.languageConfidence} languageWasDetected={transcription.detectedLanguageId !== null} modelId={modelId} audioSource={file || audioStream} />
         ) : [TranscriptionStatus.DECODING, TranscriptionStatus.DOWNLOADING, TranscriptionStatus.TRANSCRIBING].includes(transcription.status) ? (
-          <Transcribing status={transcription.status} phase={transcription.phase} downloading={transcription.status === TranscriptionStatus.DOWNLOADING} progress={transcription.progress} model={getSpeechModel(modelId)} onCancel={handleCancel} />
+          <Transcribing status={transcription.status} phase={transcription.phase} downloading={transcription.status === TranscriptionStatus.DOWNLOADING} progress={transcription.progress} model={getSpeechModel(modelId)} localService={engine === 'local'} onCancel={handleCancel} />
         ) : isAudioAvailable ? (
-          <FileDisplay handleFormSubmission={handleFormSubmission} handleAudioReset={handleAudioReset} file={file} audioStream={audioStream} modelId={modelId} setModelId={setModelId} languageId={languageId} setLanguageId={setLanguageId} />
+          <FileDisplay handleFormSubmission={handleFormSubmission} handleAudioReset={handleAudioReset} file={file} audioStream={audioStream} modelId={modelId} setModelId={setModelId} languageId={languageId} setLanguageId={setLanguageId} engine={engine} setEngine={setEngine} localToken={localToken} setLocalToken={setLocalToken} localTask={localTask} setLocalTask={setLocalTask} />
         ) : (
           <HomePage setFile={setFile} setAudioStream={setAudioStream} onRecordingAnnouncement={setRecordingAnnouncement} resetVersion={newProjectVersion} />
         )}

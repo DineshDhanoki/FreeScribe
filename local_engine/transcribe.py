@@ -86,6 +86,32 @@ def scan_inputs(paths, recursive=False):
     return found
 
 
+def transcribe_segments(model, path, language, task="transcribe", engine="whisper-s2t", batch_size=16):
+    """Return FreeScribe segments and their spoken language from one local engine call."""
+    if engine == "whisper-s2t":
+        batches = model.transcribe_with_vad(
+            [str(path)], lang_codes=[language], tasks=[task], initial_prompts=[None], batch_size=batch_size,
+        )
+        result = batches[0] if batches else []
+        detected_language = language
+    else:
+        result, info = model.transcribe(str(path), language=language, task=task)
+        detected_language = language or getattr(info, "language", None)
+    segments = []
+    for part in result:
+        text = str(part.get("text", "") if isinstance(part, dict) else part.text).strip()
+        start = float(part.get("start_time", 0) if isinstance(part, dict) else part.start)
+        end = float(part.get("end_time", start) if isinstance(part, dict) else part.end)
+        if not text or not all(math.isfinite(value) for value in (start, end)) or start < 0 or end < start:
+            continue
+        segments.append({"index": len(segments), "text": text, "start": start, "end": end})
+    if not segments:
+        raise ValueError("No speech found; no output written.")
+    if detected_language not in LANGUAGE_IDS:
+        raise ValueError(f"Detected language {detected_language!r} cannot be imported by FreeScribe; choose --language explicitly.")
+    return segments, ("en" if task == "translate" else detected_language)
+
+
 def run_batch(paths, output_dir, model_factory, model_name="base", device="cpu", compute_type="int8", language=None, engine="faster-whisper", batch_size=16, task="transcribe"):
     if model_name.endswith(".en") and language not in (None, "en"):
         raise ValueError("English-only models require --language en or automatic English detection.")
@@ -110,28 +136,7 @@ def run_batch(paths, output_dir, model_factory, model_name="base", device="cpu",
                 raise FileExistsError("An output file already exists; choose another output directory.")
             if model is None:
                 model = model_factory(model_name, device=device, compute_type=compute_type)
-            if engine == "whisper-s2t":
-                batches = model.transcribe_with_vad(
-                    [str(path)], lang_codes=[language], tasks=[task], initial_prompts=[None], batch_size=batch_size,
-                )
-                result = batches[0] if batches else []
-                detected_language = language
-            else:
-                result, info = model.transcribe(str(path), language=language, task=task)
-                detected_language = language or getattr(info, "language", None)
-            segments = []
-            for part in result:
-                text = str(part.get("text", "") if isinstance(part, dict) else part.text).strip()
-                start = float(part.get("start_time", 0) if isinstance(part, dict) else part.start)
-                end = float(part.get("end_time", start) if isinstance(part, dict) else part.end)
-                if not text or not all(math.isfinite(value) for value in (start, end)) or start < 0 or end < start:
-                    continue
-                segments.append({"index": len(segments), "text": text, "start": start, "end": end})
-            if not segments:
-                raise ValueError("No speech found; no output written.")
-            if detected_language not in LANGUAGE_IDS:
-                raise ValueError(f"Detected language {detected_language!r} cannot be imported by FreeScribe; choose --language explicitly.")
-            output_language = "en" if task == "translate" else detected_language
+            segments, output_language = transcribe_segments(model, path, language, task, engine, batch_size)
             contents = {
                 "freescribe.json": json.dumps(project_payload(path, segments, model_name, output_language, task), ensure_ascii=False, indent=2),
                 **{extension: export_text(segments, extension) for extension in ("txt", "srt", "vtt")},
