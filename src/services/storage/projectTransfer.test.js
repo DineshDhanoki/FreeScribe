@@ -18,6 +18,7 @@ describe('project transfer', () => {
     expect(() => parseProjectTransfer('not json')).toThrow('not valid JSON')
     expect(() => parseProjectTransfer(JSON.stringify({ exportVersion: 99, project: { segments: [] } }))).toThrow('Unsupported project backup version')
     expect(() => parseProjectTransfer(JSON.stringify({ exportVersion: 1, project: {} }))).toThrow('missing transcript segments')
+    expect(() => parseProjectTransfer(JSON.stringify({ exportVersion: 1, project: { segments: [null] } }))).toThrow('unreadable')
   })
 
   it('returns a sanitized project without an imported identifier', () => {

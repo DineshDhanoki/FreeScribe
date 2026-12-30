@@ -3,7 +3,8 @@ import PropTypes from 'prop-types'
 import Transcription from './Transcription'
 import Translation from './Translation'
 import { hasLikelyHallucination, normalizeSegments, serializeTranscript, transcriptToText } from '../services/transcription/transcript'
-import { saveProject } from '../services/storage/projectStore'
+import { saveProject, storageErrorMessage } from '../services/storage/projectStore'
+import { downloadProjectBackup } from '../services/storage/projectTransfer'
 import { copyText } from '../services/browser/clipboard'
 import { createWorkerClient } from '../services/workers/workerClient'
 import { createPerformanceExport } from '../services/evaluation/export'
@@ -18,7 +19,10 @@ export default function Information(props) {
     const [translating, setTranslating] = useState(null)
     const [translationProgress, setTranslationProgress] = useState(null)
     const [translationError, setTranslationError] = useState(null)
-    const [saveState, setSaveState] = useState('idle')
+    const [save, setSave] = useState({})
+    const saveRequest = useRef(null)
+    const savedCurrentDraft = save.segments === segments && save.translation === translation && save.toLanguage === toLanguage
+    const saveState = save.status === 'saved' && !savedCurrentDraft ? 'idle' : save.status
     const [copyState, setCopyState] = useState('idle')
     const [benchmarkExportState, setBenchmarkExportState] = useState('idle')
     const [audioUrl, setAudioUrl] = useState(null)
@@ -41,7 +45,8 @@ export default function Information(props) {
         setTranslation(initialTranslation || null)
         setToLanguage(initialTranslationLanguage || 'Select language')
         projectId.current = null
-        setSaveState('idle')
+        saveRequest.current = null
+        setSave({})
     }, [output, initialTranslation, initialTranslationLanguage])
 
     const worker = useRef()
@@ -147,24 +152,30 @@ export default function Information(props) {
         }
     }
 
+    function currentProject() {
+        return {
+            id: projectId.current,
+            name: segments[0]?.text?.slice(0, 40) || 'Untitled transcript',
+            segments,
+            translation,
+            translationLanguageId: toLanguage === 'Select language' ? null : toLanguage,
+            modelId,
+            languageId: sourceLanguage.id,
+            metrics,
+        }
+    }
+
     async function handleSaveProject() {
-        setSaveState('saving')
+        const draft = currentProject()
+        saveRequest.current = draft
+        setSave({ status: 'saving' })
         try {
-            const saved = await saveProject({
-                id: projectId.current,
-                name: segments[0]?.text?.slice(0, 40) || 'Untitled transcript',
-                segments,
-                translation,
-                translationLanguageId: toLanguage === 'Select language' ? null : toLanguage,
-                modelId,
-                languageId: sourceLanguage.id,
-                metrics,
-            })
+            const saved = await saveProject(draft)
+            if (saveRequest.current !== draft) return
             projectId.current = saved.id
-            setSaveState('saved')
+            setSave({ status: 'saved', segments, translation, toLanguage })
         } catch (error) {
-            console.error(error)
-            setSaveState('error')
+            if (saveRequest.current === draft) setSave({ status: 'error', message: storageErrorMessage(error) })
         }
     }
 
@@ -321,7 +332,14 @@ export default function Information(props) {
             <div className='mt-3 text-center'>
               {saveState === 'saved' && <p role='status' aria-live='polite'>Project saved locally.</p>}
               {saveState === 'saving' && <p role='status' aria-live='polite'>Saving project locally…</p>}
-              {saveState === 'error' && <p role='alert' className='text-sm text-rose-500'>Could not save this project locally.</p>}
+              {saveState === 'error' && (
+                  <>
+                      <p role='alert' className='text-sm text-rose-600'>
+                          Changes not saved. {save.message} Download a backup before leaving this page. Audio is not included.
+                      </p>
+                      <button className='btn-secondary mt-2' onClick={() => downloadProjectBackup(currentProject())}>Download project backup</button>
+                  </>
+              )}
               {copyState === 'copied' && <p role='status' className='text-sm text-emerald-600'>Transcript copied.</p>}
               {copyState === 'error' && <p role='alert' className='text-sm text-rose-500'>Could not copy the transcript.</p>}
               {benchmarkExportState === 'exported' && <p role='status' className='text-sm text-emerald-600'>Benchmark run exported. It contains metrics only.</p>}

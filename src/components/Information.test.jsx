@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Information from './Information'
+import * as projectStore from '../services/storage/projectStore'
+import * as projectTransfer from '../services/storage/projectTransfer'
 import { TranslationMessageType } from '../services/workers/protocol'
 
 class FakeWorker {
@@ -47,7 +49,34 @@ describe('Information translation integration', () => {
 
   afterEach(() => {
     cleanup()
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  it.each([
+    ['QuotaExceededError', /storage is full/i],
+    ['SecurityError', /storage is unavailable/i],
+    ['BlockedError', /close other FreeScribe tabs/i],
+  ])('offers a backup of the current edits after %s and allows retry', async (name, message) => {
+    const save = vi.spyOn(projectStore, 'saveProject')
+      .mockRejectedValueOnce(new DOMException('Storage failure', name))
+      .mockResolvedValueOnce({ id: 'retry' })
+    const backup = vi.spyOn(projectTransfer, 'downloadProjectBackup').mockImplementation(() => {})
+    render(<Information {...defaultProps} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Save locally' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    expect(screen.getByRole('alert')).toHaveTextContent('Audio is not included')
+    expect(backup).not.toHaveBeenCalled()
+    expect(screen.queryByText('Project saved locally.')).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Transcript segment 1'), { target: { value: 'Latest edit' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Download project backup' }))
+    expect(backup).toHaveBeenCalledWith(expect.objectContaining({ segments: [expect.objectContaining({ text: 'Latest edit' })] }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save locally' }))
+    expect(await screen.findByText('Project saved locally.')).toBeInTheDocument()
+    expect(save).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Transcript segment 1'), { target: { value: 'Not saved' } })
+    expect(screen.queryByText('Project saved locally.')).not.toBeInTheDocument()
   })
 
   it('sends a typed translation request and renders the worker result', async () => {

@@ -20,3 +20,13 @@ Important limitations:
 - After a successful transcription, the active source `File`/recorded `Blob` reference is released from application state; failed or cancelled runs retain it temporarily so the user can retry without re-uploading.
 - Audio uploads are bounded by client-side size and duration limits to reduce accidental memory exhaustion.
 - Microphone recordings automatically stop at the same duration limit and release their media tracks.
+
+## Keeping a copy of your work
+
+Local saves are not synced or permanent. They belong to this site in this browser profile.
+Storage limits vary; clearing site data, browser eviction, or ending a private session can remove projects.
+Keep a separate JSON backup of important work. If saving fails, stay on the page and choose
+**Download project backup** to keep the current edits without audio. After storage is available,
+use **Projects → Import project backup** to restore a new copy (up to 5 MiB). Keep the original
+audio separately. Unreadable or newer project records are left in place; try a newer version
+of FreeScribe before clearing any site data.
