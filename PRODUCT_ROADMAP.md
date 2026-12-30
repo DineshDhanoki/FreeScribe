@@ -33,4 +33,7 @@
 - Speaker diarization.
 - Streaming transcription.
 - Better long-audio handling.
+- [x] Sequential browser batch queue with per-file errors and ZIP export.
+- [x] Optional local CTranslate2 command-line engine with project import.
+- [ ] Benchmark and usability test both engines on representative devices and recordings.
 - Optional server-side acceleration with an explicit privacy mode.

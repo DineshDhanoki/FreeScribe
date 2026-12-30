@@ -4,6 +4,7 @@ import Header from './components/Header'
 import FileDisplay from './components/FileDisplay'
 import Information from './components/Information'
 import Transcribing from './components/Transcribing'
+import BatchTranscription from './components/BatchTranscription'
 import { MessageTypes } from './utils/presets'
 import { decodeAudioFile } from './services/audio/audio'
 import { createTranscriptionMetrics, getDeviceCapabilities, getMemorySnapshot, updateModelCacheState } from './services/evaluation/performance'
@@ -35,6 +36,8 @@ function App() {
   const [audioStream, setAudioStream] = useState(null)
   const [recordingAnnouncement, setRecordingAnnouncement] = useState('')
   const [newProjectVersion, setNewProjectVersion] = useState(0)
+  const [batchInitialized, setBatchInitialized] = useState(false)
+  const [batchVisible, setBatchVisible] = useState(false)
   const [modelId, setModelId] = useState(DEFAULT_SPEECH_MODEL)
   const [languageId, setLanguageId] = useState(DEFAULT_TRANSCRIPTION_LANGUAGE)
   const [transcription, dispatchTranscription] = useReducer(
@@ -67,6 +70,7 @@ function App() {
   }
 
   function handleAudioReset() {
+    setBatchVisible(false)
     submissionGeneration.current += 1
     runMetrics.current = null
     stopWorker()
@@ -86,6 +90,7 @@ function App() {
   }
 
   function handleSelectProject(project) {
+    setBatchVisible(false)
     submissionGeneration.current += 1
     runMetrics.current = null
     stopWorker()
@@ -101,6 +106,25 @@ function App() {
       translationLanguageId: project.translationLanguageId,
       metrics: project.metrics,
     })
+  }
+
+  function handleOpenBatch() {
+    submissionGeneration.current += 1
+    runMetrics.current = null
+    stopWorker()
+    setFile(null)
+    setAudioStream(null)
+    dispatchTranscription({ type: TranscriptionAction.RESET })
+    setBatchInitialized(true)
+    setBatchVisible(true)
+  }
+
+  function handleOpenBatchResult(segments, selectedModelId, selectedLanguageId, sourceFile) {
+    setModelId(selectedModelId)
+    setLanguageId(selectedLanguageId)
+    setFile(sourceFile)
+    dispatchTranscription({ type: TranscriptionAction.LOAD_PROJECT, output: segments })
+    setBatchVisible(false)
   }
 
   useEffect(() => {
@@ -229,10 +253,12 @@ function App() {
         <Header
           onSelectProject={handleSelectProject}
           onNewProject={handleAudioReset}
+          onOpenBatch={handleOpenBatch}
           theme={theme}
           onToggleTheme={() => setTheme((currentTheme) => currentTheme === 'dark' ? 'light' : 'dark')}
         />
-        {transcription.status === TranscriptionStatus.ERROR ? (
+        {batchInitialized && <div hidden={!batchVisible}><BatchTranscription active={batchVisible} onOpenResult={handleOpenBatchResult} initialModelId={modelId} initialLanguageId={languageId} /></div>}
+        {batchVisible ? null : transcription.status === TranscriptionStatus.ERROR ? (
           <main className='workspace-wrap'>
             <div className='error-card' role='alert'>
             <span className='error-icon' aria-hidden='true'><i className='fa-solid fa-triangle-exclamation'></i></span>

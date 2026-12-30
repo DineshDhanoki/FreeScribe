@@ -1,7 +1,7 @@
 import PropTypes from 'prop-types'
 import ProjectLibrary from './ProjectLibrary'
 
-export default function Header({ onSelectProject, onNewProject, theme = 'light', onToggleTheme = () => {} }) {
+export default function Header({ onSelectProject, onNewProject, onOpenBatch, theme = 'light', onToggleTheme = () => {} }) {
     function handleNewProject(event) {
         event.preventDefault()
         event.stopPropagation()
@@ -16,6 +16,10 @@ export default function Header({ onSelectProject, onNewProject, theme = 'light',
             </a>
             <div className='header-actions'>
                 <ProjectLibrary onSelectProject={onSelectProject} />
+                <button onClick={onOpenBatch} className='btn-secondary' type='button' aria-label='Open batch transcription'>
+                    <i className='fa-solid fa-layer-group' aria-hidden='true'></i>
+                    <span className='button-label'>Batch</span>
+                </button>
                 <button
                     onClick={onToggleTheme}
                     className='btn-secondary theme-toggle'
@@ -39,6 +43,7 @@ export default function Header({ onSelectProject, onNewProject, theme = 'light',
 Header.propTypes = {
     onSelectProject: PropTypes.func.isRequired,
     onNewProject: PropTypes.func.isRequired,
+    onOpenBatch: PropTypes.func.isRequired,
     theme: PropTypes.oneOf(['light', 'dark']),
     onToggleTheme: PropTypes.func,
 }

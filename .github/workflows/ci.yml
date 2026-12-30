@@ -18,6 +18,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run security:audit
       - run: npm test
+      - run: python3 -m unittest discover -s local_engine -p 'test_*.py'
       - run: npm run test:e2e
       - run: npm run evaluate:fixture -- --output evaluation/results/transcription.json
       - run: npm run evaluate:translation -- --output evaluation/results/translation.json

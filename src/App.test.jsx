@@ -16,6 +16,7 @@ class FakeWorker {
   constructor() {
     this.listeners = { message: [], error: [] }
     this.lastMessage = null
+    this.sent = []
     this.terminated = false
     FakeWorker.instances.push(this)
   }
@@ -30,6 +31,7 @@ class FakeWorker {
 
   postMessage(message) {
     this.lastMessage = message
+    this.sent.push(message)
   }
 
   terminate() {
@@ -137,5 +139,77 @@ describe('App transcription integration', () => {
     const secondWorker = FakeWorker.instances[1]
     await waitFor(() => expect(secondWorker.lastMessage?.type).toBe(MessageTypes.INFERENCE_REQUEST))
     expect(secondWorker).not.toBe(firstWorker)
+  })
+
+  it('continues a batch after one file fails and opens the next transcript in the editor', async () => {
+    decodeAudioFile
+      .mockRejectedValueOnce(new Error('Cannot decode the first file'))
+      .mockResolvedValueOnce(new Float32Array([0, 0.1]))
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open batch transcription' }))
+    fireEvent.change(screen.getByLabelText('Choose audio files for batch transcription'), {
+      target: { files: [
+        new File(['bad'], 'first.wav', { type: 'audio/wav' }),
+        new File(['good'], 'second.wav', { type: 'audio/wav' }),
+      ] },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start batch' }))
+
+    const batchWorker = FakeWorker.instances[1]
+    await waitFor(() => expect(batchWorker.sent.filter((message) => message.type === MessageTypes.INFERENCE_REQUEST)).toHaveLength(1))
+    expect(await screen.findByText('Cannot decode the first file')).toBeInTheDocument()
+    batchWorker.emit({ type: WorkerMessageType.DOWNLOADING, progress: 42 })
+    expect(await screen.findByText('downloading 42%')).toBeInTheDocument()
+    batchWorker.emit({ type: WorkerMessageType.RESULT, results: [{ text: 'Second transcript', start: 0, end: 1 }] })
+    batchWorker.emit({ type: WorkerMessageType.INFERENCE_DONE })
+
+    await screen.findByText('1 of 2 completed')
+    fireEvent.click(screen.getByRole('button', { name: 'Open in editor' }))
+    expect(await screen.findByRole('textbox', { name: 'Transcript segment 1' })).toHaveValue('Second transcript')
+    fireEvent.click(screen.getByRole('button', { name: 'Open batch transcription' }))
+    expect(screen.getByText('1 of 2 completed')).toBeInTheDocument()
+  })
+
+  it('stops a batch without submitting decoded audio after cancellation', async () => {
+    let resolveDecode
+    decodeAudioFile.mockReturnValueOnce(new Promise((resolve) => { resolveDecode = resolve }))
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open batch transcription' }))
+    fireEvent.change(screen.getByLabelText('Choose audio files for batch transcription'), {
+      target: { files: [new File(['audio'], 'long.wav', { type: 'audio/wav' })] },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start batch' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Stop batch' }))
+    resolveDecode(new Float32Array([0, 0.1]))
+
+    await waitFor(() => expect(screen.getByText(/cancelled/i)).toBeInTheDocument())
+    expect(FakeWorker.instances[1].sent).toHaveLength(0)
+  })
+
+  it('continues after a worker error and can retry only the failed file', async () => {
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open batch transcription' }))
+    fireEvent.change(screen.getByLabelText('Choose audio files for batch transcription'), {
+      target: { files: [
+        new File(['one'], 'one.wav', { type: 'audio/wav' }),
+        new File(['two'], 'two.wav', { type: 'audio/wav' }),
+      ] },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start batch' }))
+    const worker = FakeWorker.instances[1]
+    await waitFor(() => expect(worker.sent).toHaveLength(1))
+    worker.emit({ type: WorkerMessageType.ERROR, message: 'Model failed on one.wav' })
+    await waitFor(() => expect(worker.sent).toHaveLength(2))
+    worker.emit({ type: WorkerMessageType.RESULT, results: [{ text: 'Two', start: 0, end: 1 }] })
+    worker.emit({ type: WorkerMessageType.INFERENCE_DONE })
+    await screen.findByText('1 of 2 completed')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run pending and retry failed' }))
+    const retryWorker = FakeWorker.instances[2]
+    await waitFor(() => expect(retryWorker.sent).toHaveLength(1))
+    retryWorker.emit({ type: WorkerMessageType.RESULT, results: [{ text: 'One', start: 0, end: 1 }] })
+    retryWorker.emit({ type: WorkerMessageType.INFERENCE_DONE })
+    await screen.findByText('2 of 2 completed')
+    expect(retryWorker.sent).toHaveLength(1)
   })
 })

@@ -36,8 +36,24 @@ This is a journey, not a finished promise. FreeScribe is currently an **alpha pr
 2. **Make it readable.** Whisper drafts a timestamped transcript in a browser worker. Choose a spoken language yourself or use local automatic detection.
 3. **Make it yours.** Review and edit segments, jump to parts of the audio, and optionally translate with NLLB.
 4. **Take it with you.** Copy text, export TXT, SRT, VTT, or JSON, and save a project in this browser for later.
+5. **Process a batch.** Choose up to 20 audio files, transcribe them one at a time, retry failures, edit a completed result, or download completed transcripts together as a ZIP.
 
 The app has no FreeScribe backend for audio processing. Model files download on first use, then transcription and translation run in your browser. Saved projects stay in that browser's local storage. Read the [privacy details](PRIVACY.md) before using sensitive audio: your browser, extensions, hosting provider, and any files you choose to export still matter.
+
+Batch results stay in the current tab until it closes or you clear the batch. Export or open each completed transcript in the editor if you want to keep it. Each file has the same 30-minute and 200 MB browser limit; one failed file does not stop the rest. The queue is sequential to limit memory use. An individual file can still be reviewed with its audio in the editor.
+
+### Optional local CTranslate2 engine
+
+For a local Python workflow, install the optional [faster-whisper](https://github.com/SYSTRAN/faster-whisper) engine in a separate virtual environment and run:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate                 # Windows: .venv\Scripts\activate
+pip install -r local_engine/requirements.txt
+python local_engine/transcribe.py --output-dir transcripts recording1.wav recording2.mp3
+```
+
+The command processes files one at a time and writes TXT, SRT, VTT, and `.freescribe.json` project files. Open **Projects → Import project backup** in FreeScribe and select a `.freescribe.json` file to edit or translate that result. Audio is not embedded in the project file. Use `--help` for model, language, CPU, and CUDA options. This is a local command-line tool, not a browser backend: the first model download needs internet, while audio processing stays on your computer. CPU is the default; CUDA requires a compatible NVIDIA setup. Speed and transcription quality have not yet been benchmarked against the browser engine. The local engine currently exposes Tiny and Base model variants that map cleanly to FreeScribe's project format.
 
 ## Try FreeScribe
 
